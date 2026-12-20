@@ -6,7 +6,7 @@ The app opens with **Cognito sign-in and an empty drive**. It includes no people
 
 ## Run it yourself
 
-This setup is verified on **Linux x86-64 with Python 3.14**. You need an AWS account to create a Cognito user pool. The app runs on your computer; this repository does not include a hosted instance or a preconfigured pool. An AWS access key, client secret, hosted database, maps, and payment integration are **not** needed.
+This setup is verified on **Linux x86-64 with Python 3.14**. You need an AWS account to create a Cognito user pool. An AWS access key, client secret, hosted database, maps, and payment integration are **not** needed.
 
 ### 1. Create a Cognito pool
 
@@ -45,13 +45,13 @@ cp example.env .env
 
 Edit `.env` using your Cognito values. Set `SECRET_KEY` to a fresh value from `python3 -c 'import secrets; print(secrets.token_hex(32))'`.
 
-| Setting | Value |
-| --- | --- |
-| `COGNITO_METADATA_URL` | Discovery URL above, with your Region and pool ID. |
-| `COGNITO_CLIENT_ID` | Your public app client ID. |
-| `COGNITO_REDIRECT_URI` | The exact registered callback. |
-| `SECRET_KEY` | A new random value for server sessions. |
-| `BLANKET_TIMEZONE` | Time zone for deadline forms; `example.env` uses `UTC`. |
+| Setting                | Value                                                   |
+| ---------------------- | ------------------------------------------------------- |
+| `COGNITO_METADATA_URL` | Discovery URL above, with your Region and pool ID.      |
+| `COGNITO_CLIENT_ID`    | Your public app client ID.                              |
+| `COGNITO_REDIRECT_URI` | The exact registered callback.                          |
+| `SECRET_KEY`           | A new random value for server sessions.                 |
+| `BLANKET_TIMEZONE`     | Time zone for deadline forms; `example.env` uses `UTC`. |
 
 Load the file and start the app:
 
