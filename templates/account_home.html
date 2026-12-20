@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Blanket Relay · account</title>
+  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
+  <script src="{{ url_for('static',filename='ui.js') }}" defer></script>
+</head>
+<body><main class="shell account-shell">
+  {% macro drive_form() %}
+  {% set errors = field_errors|default({}) %}
+  <form class="drive-create-form" method="post" action="{{ url_for('create_drive_route') }}" data-drive-form>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="drive-field">
+      <label for="drive-name">Drive name</label>
+      <p class="field-hint" id="drive-name-hint">Your team will see this name when they join.</p>
+      {% if errors.name %}<p class="field-error" id="drive-name-error">{{ errors.name }}</p>{% endif %}
+      <input id="drive-name" name="name" maxlength="80" required value="{{ drive_name_value|default('') }}"
+             placeholder="Campus winter drive" aria-invalid="{{ 'true' if errors.name else 'false' }}"
+             aria-describedby="drive-name-hint{% if errors.name %} drive-name-error{% endif %}" {% if errors.name %}autofocus{% endif %}>
+    </div>
+    <div class="drive-field">
+      <label for="point-name">First collection point</label>
+      <p class="field-hint" id="point-name-hint">Where volunteers will collect blankets first.</p>
+      {% if errors.point_name %}<p class="field-error" id="point-name-error">{{ errors.point_name }}</p>{% endif %}
+      <input id="point-name" name="point_name" maxlength="80" required value="{{ point_name_value|default('') }}"
+             placeholder="Collection point name" aria-invalid="{{ 'true' if errors.point_name else 'false' }}"
+             aria-describedby="point-name-hint{% if errors.point_name %} point-name-error{% endif %}" {% if errors.point_name and not errors.name %}autofocus{% endif %}>
+    </div>
+    <div class="drive-preview" aria-label="Drive preview">
+      <span class="preview-label">Your setup</span>
+      <strong data-drive-preview-name>{{ drive_name_value|default('')|trim or 'Your drive name' }}</strong>
+      <span>Collect from <b data-drive-preview-point>{{ point_name_value|default('')|trim or 'your first collection point' }}</b></span>
+    </div>
+    <button class="drive-create-button" type="submit">Create drive</button>
+    <p class="form-footnote">The drive starts empty. You’ll add blankets, shelter requests, and people next.</p>
+  </form>
+  {% endmacro %}
+  <header class="top"><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><div><h1>Blanket Relay</h1><p class="subtitle">Winter drive workspace</p></div></div></header>
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  {% if not user %}
+  <section class="account-panel"><p class="context-label">Drive access</p><h2>Sign in to your drive</h2>
+    <p>Use your verified email in Cognito. An admin can create a drive; volunteers join through an invitation.</p>
+    <a class="link-button" href="{{ url_for('login') }}">Sign in or sign up</a>
+  </section>
+  {% elif can_create and not drives %}
+  <section class="drive-setup" aria-labelledby="drive-setup-title">
+    <div class="drive-setup-intro"><p class="context-label">First drive</p>
+      <h2 id="drive-setup-title">Start your winter drive.</h2>
+      <p>Name the drive and its first collection point. You can record donations and shelter needs as soon as it opens.</p>
+      <p class="signed-in-as">Signed in as {{ user.name }}</p>
+    </div>
+    <div class="drive-setup-body">{{ drive_form() }}</div>
+  </section>
+  <form class="account-signout" method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Sign out</button></form>
+  {% else %}
+  <section class="account-panel"><p class="context-label">Drive access</p><h2>{{ 'Your drives' if drives else 'No drive access yet' }}</h2>
+    {% if drives %}<p>Choose a drive to continue.</p><div class="drive-list">{% for drive in drives %}<form method="post" action="{{ url_for('open_drive_route',drive_id=drive.drive_id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ drive.drive_name }} · {{ drive.role }}</button></form>{% endfor %}</div>
+    {% else %}<p>Your verified account has no drive access yet. Ask your drive admin for a one-use invitation link.</p>{% endif %}
+    {% if can_create %}<details class="create-drive" {% if field_errors|default({}) %}open{% endif %}><summary>Create another drive</summary>{{ drive_form() }}</details>{% endif %}
+    <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Sign out</button></form>
+  </section>
+  {% endif %}
+  <footer>Drive access by verified account and invitation</footer>
+</main></body></html>

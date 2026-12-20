@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Blanket Relay · drive</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='ui.js') }}" defer></script>
+</head>
+<body class="{{ 'role-coordinator' if person=='coordinator' else 'role-volunteer' }}"><main class="shell">
+  {% set messages = get_flashed_messages(with_categories=true) %}
+  {% set decision = namespace(seen=false, denied=false) %}
+  {% for kind,message in messages %}{% if 'Cedar' in message %}{% set decision.seen=true %}{% if kind=='error' %}{% set decision.denied=true %}{% endif %}{% endif %}{% endfor %}
+  <header class="top">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><div><h1>Blanket Relay</h1><p class="subtitle">Winter drive workspace</p></div></div>
+    <div class="header-tools"><div class="account-identity"><strong>{{ account_name }}</strong><span>{{ drive_name }} · {{ 'admin' if person=='coordinator' else 'volunteer' }}</span><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="secondary" type="submit">Sign out</button></form></div>
+    <details class="permission-check" {% if decision.seen or auth_error %}open{% endif %}>
+      <summary>Permission check{% if decision.denied or auth_error %} · action denied{% elif decision.seen %} · checked{% endif %}</summary>
+      <p>Cedar checks each assignment action on the server using current drive membership and pickup owner.</p>
+      {% for kind,message in messages %}{% if 'Cedar' in message %}<p class="notice {{ kind }}" {% if kind=='error' %}role="alert"{% endif %}>{{ message }}</p>{% endif %}{% endfor %}
+      {% if auth_error %}<p class="notice error" role="alert">{{ auth_error }} Assignment details are hidden.</p>{% endif %}
+    </details></div>
+  </header>
+  <nav class="workspace-nav" aria-label="Drive views">
+    {% if person=='coordinator' %}<a class="current" href="#today">Today</a><a href="#assignments" data-view-link>Pickups</a>{% else %}<a class="current" href="#pickups">My pickup</a>{% endif %}
+    {% if person=='coordinator' %}<a href="{{ url_for('people_route') }}">People</a>{% endif %}<a href="#requests" data-view-link>Requests</a><a href="#stock" data-view-link>Stock</a><a href="#history" data-view-link>History</a><a href="{{ url_for('drives_route') }}">Drives</a>
+  </nav>
+
+  {% for kind,message in messages %}{% if 'Cedar' not in message %}<div class="messages" aria-live="polite"><p class="notice {{ kind }}">{{ message }}</p></div>{% endif %}{% endfor %}
+
+  {% set pending_cases = pickups|selectattr('status','equalto','awaiting_return')|list %}
+  {% set rescue_shelters = rescues|map(attribute='shelter')|list %}
+  {% set ready_rescues = rescues|selectattr('feasible')|list %}
+  {% set blocked_rescues = rescues|rejectattr('feasible')|list %}
+  {% set followups = spotlights|rejectattr('shelter','in',rescue_shelters)|rejectattr('next_step','equalto','goal met')|list %}
+  {% set completed_cases = spotlights|selectattr('next_step','equalto','goal met')|list %}
+  {% if person=='coordinator' and (rescues or followups or pending_cases or completed_cases) %}
+  {% set number_words = {1:'one',2:'two',3:'three',4:'four',5:'five',6:'six',7:'seven',8:'eight',9:'nine',10:'ten',11:'eleven',12:'twelve'} %}
+  {% macro progress(item, deadline_clock='') %}
+  <section class="spotlight" data-progress-key="{{ item.shelter }}" data-progress="{{ item.delivered }},{{ item.on_way }},{{ item.still_unassigned }},{{ item.next_step }}">
+    {% set gap = item.needed - item.delivered %}
+    <p class="context-label"><span class="status-dot"></span> {{ item.shelter }}{% if deadline_clock %} · due {{ deadline_clock }}{% endif %}</p>
+    <h2>{% if 'pickup pending' in item.next_step %}{{ item.shelter }}’s pickup is assigned.{% elif 'on the way with' in item.next_step %}Blankets are on the way to {{ item.shelter }}.{% elif gap %}{{ number_words.get(gap, gap)|capitalize }} more blanket{{ '' if gap==1 else 's' }} for {{ item.shelter }}.{% else %}{{ item.shelter }} is fully supplied.{% endif %}</h2>
+    <div class="patchwork-row"><div class="patchwork" role="img" aria-label="{{ item.delivered }} delivered, {{ item.on_way }} on the way, {{ item.still_unassigned }} still needed">
+      {% for tile in range(item.needed) %}<span class="patch {% if tile < item.delivered %}delivered{% elif tile < item.delivered + item.on_way %}on-way{% else %}needed{% endif %}" aria-hidden="true"></span>{% endfor %}
+    </div><div class="patchwork-data"><p class="progress-copy"><strong>{{ item.delivered }}/{{ item.needed }} delivered</strong> · {{ item.next_step }}</p>
+      <div class="patch-legend"><span><i class="key delivered-key"></i><strong>{{ item.delivered }}</strong> delivered</span>
+        <span><i class="key transit-key"></i><strong>{{ item.on_way }}</strong> on the way</span>
+        <span><i class="key needed-key"></i><strong>{{ item.still_unassigned }}</strong> still needed</span></div></div></div>
+    {% if item.pending %}<p class="return-note"><strong>{{ item.pending }} awaiting return</strong><span>Still with a volunteer. Not counted in available stock.</span></p>{% endif %}
+  </section>
+  {% endmacro %}
+  <section class="decision-workspace" id="today" aria-label="Needs attention">
+    <div class="case-queue" aria-label="Decisions to make">
+      <div class="queue-heading"><p class="context-label">Today</p><h2 id="queue-title" tabindex="-1">Needs attention <span>{{ rescues|length + followups|length + pending_cases|length }}</span></h2></div>
+      <div class="case-rows">
+        {% for rescue in ready_rescues %}<a class="case-row" href="#case-rescue-{{ rescue.request_id }}" data-case-target="case-rescue-{{ rescue.request_id }}" aria-current="{{ 'true' if loop.first else 'false' }}">
+          <span class="case-row-name">{{ rescue.shelter }}</span>
+          <span class="case-row-detail">{{ rescue.gap }} short · due {{ rescue.deadline_clock }}</span>
+          <span class="case-row-kind">Rescue ready</span>
+        </a>{% endfor %}
+        {% for item in followups %}<a class="case-row" href="#case-followup-{{ loop.index }}" data-case-target="case-followup-{{ loop.index }}" aria-current="{{ 'true' if not ready_rescues and loop.first else 'false' }}">
+          <span class="case-row-name">{{ item.shelter }}</span><span class="case-row-detail">{{ item.next_step }}</span><span class="case-row-kind">Delivery in progress</span>
+        </a>{% endfor %}
+        {% for p in pending_cases %}<a class="case-row return-row" href="#case-return-{{ p.id }}" data-case-target="case-return-{{ p.id }}" aria-current="{{ 'false' if ready_rescues or followups or not loop.first else 'true' }}">
+          <span class="case-row-name">{{ p.point_name }}</span>
+          <span class="case-row-detail">{{ p.pending_return }} awaiting return</span>
+          <span class="case-row-kind">Needs physical count</span>
+        </a>{% endfor %}
+        {% for rescue in blocked_rescues %}<a class="case-row blocked-row" href="#case-rescue-{{ rescue.request_id }}" data-case-target="case-rescue-{{ rescue.request_id }}" aria-current="{{ 'true' if not ready_rescues and not followups and not pending_cases and loop.first else 'false' }}">
+          <span class="case-row-name">{{ rescue.shelter }}</span><span class="case-row-detail">{{ rescue.gap }} short · due {{ rescue.deadline_clock }}</span><span class="case-row-kind">No full plan</span>
+        </a>{% endfor %}
+        {% if completed_cases %}<p class="queue-subheading">Completed today</p>{% endif %}
+        {% for item in completed_cases %}<a class="case-row completed-row" href="#case-completed-{{ loop.index }}" data-case-target="case-completed-{{ loop.index }}" aria-current="{{ 'true' if not rescues and not followups and not pending_cases and loop.first else 'false' }}">
+          <span class="case-row-name">{{ item.shelter }}</span><span class="case-row-detail">{{ item.delivered }}/{{ item.needed }} delivered</span><span class="case-row-kind">Goal met</span>
+        </a>{% endfor %}
+      </div>
+    </div>
+    <div class="case-detail" role="region" aria-label="Selected case">
+      <button class="case-back secondary" type="button">← Needs attention</button>
+      {% for rescue in rescues %}
+      <article class="case-panel" id="case-rescue-{{ rescue.request_id }}" data-case-panel>
+        {% for item in spotlights %}{% if item.shelter==rescue.shelter %}{{ progress(item, rescue.deadline_clock) }}{% endif %}{% endfor %}
+        <section class="rescue-section" aria-label="Relay Rescue plan">
+          <article class="rescue-card" data-rescue="{{ rescue.request_id }}" data-plan-key="{{ rescue.request_id }}" data-plan-state="{{ rescue.token if rescue.feasible else rescue.headline ~ rescue.reason }}">
+            <p class="context-label">Recommended next step</p>
+            {% if rescue.feasible %}
+              <h2>Send {{ rescue.gap }} with {{ rescue.assignee_name }}</h2>
+              <ol class="route-steps" aria-label="{{ rescue.place }} to {{ rescue.shelter }}"><li class="current"><span class="stop-number">1</span><span><small>Collect from</small><strong>{{ rescue.place }}</strong></span></li><li class="upcoming"><span class="stop-number">2</span><span><small>Deliver to</small><strong>{{ rescue.shelter }}</strong></span></li></ol>
+              <p class="arrival"><strong>Estimated arrival {{ rescue.arrival_label }}</strong><span>Before the {{ rescue.deadline_clock }} deadline</span></p>
+              <p class="plan-summary"><strong>{{ rescue.place }}: {{ rescue.source_available }} → {{ rescue.source_remaining }} available</strong><span>{{ rescue.gap }} reserved after approval; {{ rescue.remaining }} available across all points</span></p>
+              <form class="approve-form" method="post" action="{{ url_for('approve_rescue_route',rid=rescue.request_id) }}">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="preview_token" value="{{ rescue.token }}">
+                <button type="submit">Approve and assign {{ rescue.assignee_name }}</button>
+              </form>
+              <p class="approval-note">Approval reserves stock. {{ rescue.assignee_name }} confirms each stop.</p>
+            {% else %}
+              <h2>{{ rescue.gap }} still needed</h2>
+              <p class="notice warm"><strong>{{ rescue.headline }}</strong> {{ rescue.reason }}</p>
+              <p class="hint"><strong>What is still possible:</strong> {{ rescue.possible }}</p>
+            {% endif %}
+            <details class="why-panel" {% if not rescue.feasible %}open{% endif %}><summary>Why {{ rescue.assignee_name if rescue.feasible else 'no full plan' }}?</summary>
+              {% if rescue.feasible %}<p class="option chosen"><strong>{{ rescue.place }} + {{ rescue.assignee_name }}</strong><br>{{ rescue.gap }} blankets available here; {{ rescue.travel_minutes }}-minute estimated trip; arrival {{ rescue.arrival_label }} before {{ rescue.deadline_clock }}.</p>{% endif %}
+              {% for option in rescue.rejected %}<p class="option rejected"><strong>{{ option.point }} + {{ option.volunteer }}</strong><br>{% if option.reasons %}{{ option.reasons|join(' ') }}{% else %}Also feasible, but its estimated arrival is later than the chosen option.{% endif %}</p>{% endfor %}
+              <p class="hint">Travel times are manually entered estimates, without live traffic.</p>
+            </details>
+            <details class="plan-controls"><summary>Change the plan</summary><div class="rescue-controls">
+              <form method="post" action="{{ url_for('deadline_route',rid=rescue.request_id) }}">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                <label for="rescue-deadline-{{ rescue.request_id }}">Try a different deadline · {{ timezone_label }}</label>
+                <input id="rescue-deadline-{{ rescue.request_id }}" type="datetime-local" name="deadline_at" value="{{ rescue.deadline[:16] }}" required>
+                <label for="rescue-deadline-reason-{{ rescue.request_id }}">Why change it?</label>
+                <input id="rescue-deadline-reason-{{ rescue.request_id }}" name="reason" maxlength="120" placeholder="Shelter closes earlier" required>
+                <button class="secondary" type="submit">Update deadline</button>
+              </form>
+              {% if featured_volunteer_id %}<form method="post" action="{{ url_for('volunteer_toggle_route',volunteer_id=featured_volunteer_id) }}">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="is_available" value="{{ 0 if featured_available else 1 }}">
+                <label for="rescue-availability-reason-{{ rescue.request_id }}">Why change {{ featured_volunteer_name }}’s availability?</label>
+                <input id="rescue-availability-reason-{{ rescue.request_id }}" name="reason" maxlength="120" placeholder="Shift changed" required>
+                <button class="secondary" type="submit">Mark {{ featured_volunteer_name }} {{ 'unavailable' if featured_available else 'available' }}</button>
+              </form>{% endif %}
+            </div></details>
+          </article>
+        </section>
+      </article>{% endfor %}
+      {% for item in followups %}<article class="case-panel followup-case" id="case-followup-{{ loop.index }}" data-case-panel>{{ progress(item) }}
+        <div class="followup-next"><h3>Next handoff</h3><p>{{ item.next_step }}. The assigned volunteer confirms the next stop in My pickup.</p></div>
+      </article>{% endfor %}
+      {% for p in pending_cases %}<article class="case-panel return-case" id="case-return-{{ p.id }}" data-case-panel>
+        <p class="context-label">{{ p.point_name }} · stock to reconcile</p><h2>{{ p.pending_return }} blankets awaiting return</h2>
+        <p class="case-lede">{{ people[p.assignee].split(' · ')[0] }} collected {{ p.picked_up_qty }} for {{ p.shelter }}. The shelter accepted {{ p.delivered_qty }}; {{ p.pending_return }} are still with the volunteer.</p>
+        <div class="case-facts"><div><strong>{{ p.picked_up_qty }}</strong><span>collected</span></div><div><strong>{{ p.delivered_qty }}</strong><span>delivered</span></div><div><strong>{{ p.pending_return }}</strong><span>not in stock</span></div></div>
+        <p class="return-note"><strong>Count the blankets first</strong><span>Confirm a return only after they physically reach {{ p.point_name }}.</span></p>
+        <form class="return-case-form" method="post" action="{{ url_for('return_route',pid=p.id) }}">
+          <input type="hidden" name="csrf" value="{{ session.csrf }}">
+          <label for="case-return-qty-{{ p.id }}">Blankets physically returned</label><input id="case-return-qty-{{ p.id }}" type="number" min="1" max="{{ p.pending_return }}" name="quantity" value="{{ p.pending_return }}" required>
+          <label for="case-return-reason-{{ p.id }}">Return note</label><input id="case-return-reason-{{ p.id }}" name="reason" maxlength="120" placeholder="Counted at collection point" required>
+          <button type="submit">Confirm return to stock</button>
+        </form>
+      </article>{% endfor %}
+      {% for item in completed_cases %}<article class="case-panel completed-case" id="case-completed-{{ loop.index }}" data-case-panel>{{ progress(item) }}
+        <p class="case-lede">{{ item.shelter }} received its full request. Any blankets awaiting return remain separate from available stock.</p>
+      </article>{% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% if person=='coordinator' and not (rescues or followups or pending_cases or completed_cases) %}
+  <section class="empty-start" id="today" aria-label="Start the drive"><p class="context-label">Ready to move</p>
+    {% if not requests and counts.available==0 %}
+    <h2>Your drive is ready. Record the first blankets.</h2>
+    <p>Add what the collection point has, then create a shelter request.</p>
+    <a class="link-button" href="#stock" data-view-link>Record blankets <span aria-hidden="true">→</span></a>
+    {% elif not requests %}
+    <h2>{{ counts.available }} blankets ready. Add a shelter request.</h2>
+    <p>Record what a shelter needs so you can plan its first pickup.</p>
+    <a class="link-button" href="#stock" data-view-link>Add a shelter request <span aria-hidden="true">→</span></a>
+    {% else %}
+    <h2>{{ counts.available }} blankets available for {{ requests|length }} shelter request{{ '' if requests|length==1 else 's' }}.</h2>
+    <p>See what each shelter needs, or add donations before the next pickup.</p>
+    <a class="link-button" href="#requests" data-view-link>See shelter requests <span aria-hidden="true">→</span></a>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if person=='coordinator' %}<h2 class="more-heading">More from this drive</h2>{% endif %}
+
+  <div class="work-sections">
+  {% if person=='coordinator' %}<details class="secondary-view assignments-view" id="assignments"><summary>Pickups and returns <span>{{ pickups|length }} assignment{{ '' if pickups|length==1 else 's' }}</span></summary>{% endif %}
+  <section class="section pickup-section" id="pickups" aria-labelledby="pickups-title">
+    <div class="section-heading"><div><p class="eyebrow">{{ 'Assignments' if person=='coordinator' else 'Your next stop' }}</p>
+      <h2 id="pickups-title">{{ 'Pickups and returns' if person=='coordinator' else 'My pickups' }}</h2></div></div>
+    {% if not pickups %}{% if person=='coordinator' %}<p class="empty">No pickups yet.</p>{% else %}
+      {% set next_available = namespace(request=None) %}{% for request in requests %}{% if next_available.request is none and request.unassigned and request.unassigned<=counts.available %}{% set next_available.request=request %}{% endif %}{% endfor %}
+      <div class="volunteer-empty"><p class="context-label">Ready to help?</p>
+        <h2>{% if next_available.request %}{{ next_available.request.shelter }} needs {{ next_available.request.unassigned }} blankets.{% else %}No pickup is available right now.{% endif %}</h2>
+        <p>{% if next_available.request %}Open requests to claim a pickup you can take.{% else %}Check back after a donation or confirmed return adds stock.{% endif %}</p>
+        <a class="link-button" href="#requests" data-view-link>See shelter requests <span aria-hidden="true">→</span></a>
+      </div>{% endif %}{% endif %}
+    <div class="cards">
+    {% for p in pickups %}
+      <article class="card pickup-card {% if p.status=='awaiting_return' %}urgent{% endif %}" data-pickup="{{ p.id }}">
+        <div class="card-head"><div><p class="eyebrow">{{ 'Relay Rescue' if p.is_rescue else 'Pickup ' ~ ('%02d'|format(p.id)) }} · {{ p.shelter }}</p>
+          <h3>{% if person!='coordinator' and p.status=='reserved' %}{{ people[p.assignee].split(' · ')[0] }}, collect {{ p.planned_qty }} blankets{% elif person!='coordinator' and p.status=='in_transit' %}{{ people[p.assignee].split(' · ')[0] }}, deliver {{ p.picked_up_qty }} blankets{% else %}{{ p.status|replace('_',' ')|title }}{% endif %}</h3></div>
+          <span class="pill {{ p.status }}">{{ p.status|replace('_',' ') }}</span></div>
+        <p class="owner-line">Owner: <strong>{{ people[p.assignee] }}</strong></p>
+        <p class="deadline">Collect from {{ p.point_name }}</p>
+        {% if person!='coordinator' and p.status in ('reserved','in_transit') %}
+        <ol class="route-steps volunteer-route" aria-label="{{ p.point_name }} to {{ p.shelter }}">
+          <li class="route-stop {{ 'done' if p.status=='in_transit' else 'current active-stop' }}">
+            <div class="stop-head"><span class="stop-number">{{ '✓' if p.status=='in_transit' else '1' }}</span><span><small>{{ 'Completed · collected from' if p.status=='in_transit' else 'Current stop · collect from' }}</small><strong>{{ p.point_name }}</strong></span></div>
+            {% if p.status=='reserved' %}<div class="stop-action"><form class="actions" method="post" action="{{ url_for('pickup_route',pid=p.id) }}">
+              <input type="hidden" name="csrf" value="{{ session.csrf }}">
+              <label for="actual-{{ p.id }}">How many blankets did you collect?</label><input id="actual-{{ p.id }}" type="number" min="0" max="{{ p.planned_qty }}" name="actual" value="{{ p.planned_qty }}" required>
+              <div class="conditional-reason" data-quantity-source="actual-{{ p.id }}"><label for="pickup-reason-{{ p.id }}">Reason if fewer than reserved</label><input id="pickup-reason-{{ p.id }}" name="reason" maxlength="120" placeholder="Fewer were on the shelf"></div>
+              <button type="submit">Confirm pickup</button>
+            </form></div>{% endif %}
+          </li>
+          <li class="route-stop {{ 'current active-stop' if p.status=='in_transit' else 'upcoming' }}">
+            <div class="stop-head"><span class="stop-number">2</span><span><small>{{ 'Current stop · deliver to' if p.status=='in_transit' else 'Next stop · deliver to' }}</small><strong>{{ p.shelter }}</strong></span></div>
+            {% if p.status=='in_transit' %}<div class="stop-action">
+              {% for request in requests %}{% if request.id==p.request_id %}<p class="stop-deadline">Due {{ request.deadline_label }} · {{ timezone_label }}</p>{% endif %}{% endfor %}
+              <form class="actions" method="post" action="{{ url_for('delivery_route',pid=p.id) }}">
+                <input type="hidden" name="csrf" value="{{ session.csrf }}">
+                <label for="accepted-{{ p.id }}">How many did {{ p.shelter }} accept?</label><input id="accepted-{{ p.id }}" type="number" min="0" max="{{ p.picked_up_qty }}" name="accepted" value="{{ p.picked_up_qty }}" required>
+                <div class="conditional-reason" data-quantity-source="accepted-{{ p.id }}"><label for="delivery-reason-{{ p.id }}">Reason if fewer than picked up</label><input id="delivery-reason-{{ p.id }}" name="reason" maxlength="120" placeholder="Shelter accepted fewer blankets"></div>
+                <button type="submit">Confirm delivery</button>
+              </form>
+            </div>{% endif %}
+          </li>
+        </ol>{% endif %}
+        {% if person!='coordinator' %}<p class="assignment-summary"><strong>{{ p.planned_qty }} assigned</strong><span>{{ p.picked_up_qty }} collected · {{ p.delivered_qty }} delivered</span></p><details class="assignment-details"><summary>See all quantities</summary>{% endif %}
+        <div class="facts pickup-facts"><div><span>Reserved</span><strong>{{ p.planned_qty }}</strong></div><div><span>Picked up</span><strong>{{ p.picked_up_qty }}</strong></div>
+          <div><span>Delivered</span><strong>{{ p.delivered_qty }}</strong></div><div><span>Awaiting return</span><strong>{{ p.pending_return if p.status=='awaiting_return' else 0 }}</strong></div></div>
+        {% if person!='coordinator' %}</details>{% endif %}
+        {% if p.status=='awaiting_return' %}<p class="notice warm">{{ p.pending_return }} blankets are still out of stock. Confirm their return at the collection point before reusing them.</p>{% endif %}
+        {% if person=='coordinator' %}
+          {% if p.status=='reserved' %}
+            <form class="actions" method="post" action="{{ url_for('release_route',pid=p.id) }}">
+              <input type="hidden" name="csrf" value="{{ session.csrf }}">
+              <label for="release-{{ p.id }}">Release reserved blankets</label><input id="release-{{ p.id }}" type="number" min="1" max="{{ p.planned_qty }}" name="quantity" value="{{ p.planned_qty }}" required>
+              <label for="release-reason-{{ p.id }}">Why?</label><input id="release-reason-{{ p.id }}" name="reason" maxlength="120" placeholder="Shelter revised request" required>
+              <button class="secondary" type="submit">Release to stock</button>
+            </form>
+          {% elif p.status=='awaiting_return' %}
+            <form class="actions" method="post" action="{{ url_for('return_route',pid=p.id) }}">
+              <input type="hidden" name="csrf" value="{{ session.csrf }}">
+              <label for="return-{{ p.id }}">Blankets physically returned</label><input id="return-{{ p.id }}" type="number" min="1" max="{{ p.pending_return }}" name="quantity" value="{{ p.pending_return }}" required>
+              <label for="return-reason-{{ p.id }}">Return note</label><input id="return-reason-{{ p.id }}" name="reason" maxlength="120" placeholder="Counted at collection point" required>
+              <button type="submit">Confirm return to stock</button>
+            </form>
+          {% endif %}
+          {% set alternatives = volunteers|rejectattr('id','equalto',p.assignee)|list %}
+          {% if p.status in ('reserved','awaiting_return') and alternatives %}
+            <form class="actions" method="post" action="{{ url_for('reassign_route',pid=p.id) }}">
+              <input type="hidden" name="csrf" value="{{ session.csrf }}">
+              <label for="reassign-{{ p.id }}">{{ 'Assign return task' if p.status=='awaiting_return' else 'Reassign pickup' }}</label>
+              <select id="reassign-{{ p.id }}" name="assignee">{% for volunteer in alternatives %}<option value="{{ volunteer.id }}">{{ volunteer.name }}</option>{% endfor %}</select>
+              <label for="reassign-reason-{{ p.id }}">Why?</label><input id="reassign-reason-{{ p.id }}" name="reason" maxlength="120" placeholder="Shift changed" required>
+              <button class="secondary" type="submit">Reassign</button>
+            </form>
+          {% elif p.status in ('reserved','awaiting_return') %}<p class="hint">Invite another volunteer to reassign this pickup.</p>
+          {% endif %}
+        {% elif p.status=='reserved' %}
+          <details class="secondary-action"><summary>Can’t collect this pickup?</summary><form class="actions" method="post" action="{{ url_for('cancel_route',pid=p.id) }}">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <label for="cancel-reason-{{ p.id }}">Cannot collect? Give a reason</label><input id="cancel-reason-{{ p.id }}" name="reason" maxlength="120" placeholder="Shift cancelled" required>
+            <button class="secondary" type="submit">Cancel reservation</button>
+          </form></details>
+        {% elif p.status=='awaiting_return' %}<p class="hint">Contact the coordinator to confirm the physical return. This stock stays unavailable.</p>
+        {% endif %}
+      </article>
+    {% endfor %}
+    </div>
+  </section>
+  {% if person=='coordinator' %}</details>{% endif %}
+
+  <details class="secondary-view requests-view" id="requests"><summary>Other shelter requests <span>{{ requests|length }} total</span></summary>
+  <section class="section request-section" aria-labelledby="requests-title">
+    <div class="section-heading"><div><p class="eyebrow">Shelter needs</p><h2 id="requests-title">Open requests</h2></div></div>
+    <div class="cards">
+    {% for r in requests %}
+      <article class="card request-card" data-request="{{ r.id }}">
+        <div class="card-head"><div><p class="eyebrow">Request {{ '%02d'|format(r.id) }}</p><h3>{{ r.shelter }}</h3></div>
+          {% if r.unassigned>counts.available %}<span class="pill shortage">Shortage</span>{% elif r.still_needed==0 %}<span class="pill delivered">Met</span>{% else %}<span class="pill open">Open</span>{% endif %}</div>
+        <p class="deadline">Needed by {{ r.deadline_label }} · {{ timezone_label }}</p>
+        <p class="progress"><strong>{{ r.delivered }}/{{ r.needed }} delivered</strong> · {% if r.on_way %}{{ r.on_way }} on the way{% elif r.committed %}{{ r.committed }} assigned · pickup pending{% else %}no pickup assigned{% endif %}</p>
+        <div class="facts"><div><span>Requested</span><strong>{{ r.needed }}</strong></div><div><span>Delivered</span><strong>{{ r.delivered }}</strong></div>
+          <div><span>Still needed</span><strong>{{ r.still_needed }}</strong></div><div><span>Assigned / in transit</span><strong>{{ r.committed }}</strong></div></div>
+        {% if r.unassigned %}<p class="hint">{{ r.unassigned }} blankets need a pickup.</p>{% endif %}
+        {% if person=='coordinator' %}
+          {% if r.unassigned and volunteers %}<form class="actions" method="post" action="{{ url_for('assign_route',rid=r.id) }}">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <label for="assign-{{ r.id }}">Assign this pickup</label><select id="assign-{{ r.id }}" name="assignee" required>{% for volunteer in volunteers %}<option value="{{ volunteer.id }}">{{ volunteer.name }} · capacity {{ volunteer.capacity }}</option>{% endfor %}</select>
+            <button type="submit" {% if r.unassigned>counts.available %}disabled{% endif %}>Assign {{ r.unassigned }} blankets</button>
+          </form>{% endif %}
+          <form class="actions" method="post" action="{{ url_for('need_route',rid=r.id) }}">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <label for="need-{{ r.id }}">Revise need</label><input id="need-{{ r.id }}" type="number" min="1" name="needed" value="{{ r.needed }}" required>
+            <label for="need-reason-{{ r.id }}">Why?</label><input id="need-reason-{{ r.id }}" name="reason" maxlength="120" placeholder="Shelter revised request" required>
+            <button class="secondary" type="submit">Save need</button>
+          </form>
+          <details class="deadline-editor"><summary>Change deadline</summary>
+            <form class="actions" method="post" action="{{ url_for('deadline_route',rid=r.id) }}">
+              <input type="hidden" name="csrf" value="{{ session.csrf }}">
+              <label for="deadline-{{ r.id }}">New deadline ({{ timezone_label }})</label><input id="deadline-{{ r.id }}" type="datetime-local" name="deadline_at" value="{{ r.deadline_at[:16] }}" required>
+              <label for="deadline-reason-{{ r.id }}">Why?</label><input id="deadline-reason-{{ r.id }}" name="reason" maxlength="120" required>
+              <button class="secondary" type="submit">Save deadline</button>
+            </form>
+          </details>
+        {% elif r.unassigned and not auth_error %}
+          <form class="actions" method="post" action="{{ url_for('claim_route',rid=r.id) }}">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+            <button type="submit" {% if r.unassigned>counts.available %}disabled{% endif %}>Claim {{ r.unassigned }} blankets</button>
+            {% if r.unassigned>counts.available %}<p class="hint">Waiting for stock intake or a confirmed return.</p>{% endif %}
+          </form>
+        {% endif %}
+      </article>
+    {% endfor %}
+    </div>
+  </section></details></div>
+
+  <details class="secondary-view stock-view" id="stock"><summary>Stock and donations <span>{{ counts.available }} available · {{ counts.awaiting_return }} awaiting return</span></summary>
+  {% if person=='coordinator' and alerts %}
+  <section class="attention" aria-labelledby="attention-title"><p class="eyebrow">Needs action</p><h2 id="attention-title">Follow up now</h2>
+    <ul>{% for alert in alerts %}<li>{{ alert }}</li>{% endfor %}</ul>
+  </section>{% endif %}
+
+  <section class="stock" aria-label="Drive inventory">
+    <div class="stock-main"><p class="eyebrow">All collection points</p><strong>{{ counts.available }}</strong><span>available</span></div>
+    <div class="metrics">
+      <div><strong>{{ counts.reserved }}</strong><span>reserved</span></div>
+      <div><strong>{{ counts.picked_up }}</strong><span>picked up · in transit</span></div>
+      <div class="pending"><strong>{{ counts.awaiting_return }}</strong><span>awaiting return</span></div>
+      <div><strong>{{ counts.delivered }}</strong><span>delivered</span></div>
+      <div><strong>{{ requests|sum(attribute='still_needed') }}</strong><span>still needed</span></div>
+    </div>
+  </section>
+  <p class="stock-note">{{ counts.total }} blankets received so far. {% for point in points %}<strong>{{ point.name }}</strong>: {{ point.available }} available{% if not loop.last %} · {% endif %}{% endfor %}. Picked-up blankets stay out of available stock until a return is confirmed.</p>
+  <table class="location-stock"><caption>Stock by collection point</caption><thead><tr><th scope="col">Collection point</th><th scope="col">Available</th><th scope="col">Reserved</th><th scope="col">Awaiting return</th></tr></thead>
+    <tbody>{% for point in points %}<tr><th scope="row">{{ point.name }}</th><td>{{ point.available }}</td><td>{{ point.reserved }}</td><td>{{ point.awaiting_return }}</td></tr>{% endfor %}</tbody>
+  </table>
+
+  {% if person=='coordinator' %}
+  <section class="section" aria-labelledby="manage-title">
+    <div class="section-heading"><div><p class="eyebrow">Run the drive</p><h2 id="manage-title">Add donations and needs</h2></div>
+      <a class="export" href="{{ url_for('export_route') }}">Export reconciliation CSV</a></div>
+    <div class="forms-grid">
+      <form class="panel" method="post" action="{{ url_for('intake_route') }}">
+        <input type="hidden" name="csrf" value="{{ session.csrf }}"><h3>Record a donation</h3>
+        <label for="intake-quantity">Blankets received</label><input id="intake-quantity" type="number" min="1" name="quantity" required>
+        <label for="intake-source">Source or intake note</label><input id="intake-source" name="source" maxlength="120" placeholder="Residence hall collection" required>
+        <label for="intake-point">Collection point</label><select id="intake-point" name="point_id">{% for point in points %}<option value="{{ point.id }}">{{ point.name }}</option>{% endfor %}</select>
+        <button type="submit">Add to available stock</button>
+      </form>
+      <form class="panel" method="post" action="{{ url_for('request_route') }}">
+        <input type="hidden" name="csrf" value="{{ session.csrf }}"><h3>Add a shelter request</h3>
+        <label for="new-shelter">Shelter name</label><input id="new-shelter" name="shelter" maxlength="120" placeholder="Enter shelter name" required>
+        <label for="new-needed">Blankets needed</label><input id="new-needed" type="number" min="1" name="needed" required>
+        <label for="new-deadline">Needed by ({{ timezone_label }})</label><input id="new-deadline" type="datetime-local" name="deadline_at" value="{{ default_deadline }}" required>
+        <button type="submit">Add request</button>
+      </form>
+    </div>
+    <details class="availability-panel"><summary>Volunteer capacity and availability</summary>
+      <p class="hint">Rescue uses one store and one free volunteer. Travel times are manually entered estimates.</p>
+      <div class="forms-grid">{% for v in volunteers %}
+        <form class="panel" method="post" action="{{ url_for('availability_route',volunteer_id=v.id) }}">
+          <input type="hidden" name="csrf" value="{{ session.csrf }}"><h3>{{ v.name }} · {{ 'available' if v.is_available else 'unavailable' }}</h3>
+          <label for="capacity-{{ v.id }}">Blankets they can carry</label><input id="capacity-{{ v.id }}" type="number" min="1" name="capacity" value="{{ v.capacity }}" required>
+          <label for="from-{{ v.id }}">Available from ({{ timezone_label }})</label><input id="from-{{ v.id }}" type="datetime-local" name="available_at" value="{{ v.available_at[:16] }}" required>
+          <label for="until-{{ v.id }}">Available until ({{ timezone_label }})</label><input id="until-{{ v.id }}" type="datetime-local" name="available_until" value="{{ v.available_until[:16] }}" required>
+          <label for="availability-reason-{{ v.id }}">Why change?</label><input id="availability-reason-{{ v.id }}" name="reason" maxlength="120" required>
+          <button class="secondary" type="submit">Save {{ v.name }}’s shift</button>
+        </form>
+      {% endfor %}</div>
+    </details>
+    <details class="availability-panel"><summary>Edit travel estimates</summary>
+      <p class="hint">Minutes from each collection point to the shelter. These are coordinator-entered estimates, without maps or live traffic.</p>
+      <div class="forms-grid">{% for travel in travel_rows %}
+        <form class="panel" method="post" action="{{ url_for('travel_route',point_id=travel.point_id,volunteer_id=travel.volunteer_id) }}">
+          <input type="hidden" name="csrf" value="{{ session.csrf }}">
+          <h3>{{ travel.point_name }} + {{ people[travel.volunteer_id].split(' · ')[0] }}</h3>
+          <label for="travel-{{ travel.point_id }}-{{ travel.volunteer_id }}">Estimated travel minutes</label>
+          <input id="travel-{{ travel.point_id }}-{{ travel.volunteer_id }}" type="number" min="1" name="minutes" value="{{ travel.minutes }}" required>
+          <label for="travel-reason-{{ travel.point_id }}-{{ travel.volunteer_id }}">Why change?</label>
+          <input id="travel-reason-{{ travel.point_id }}-{{ travel.volunteer_id }}" name="reason" maxlength="120" required>
+          <button class="secondary" type="submit">Save estimate</button>
+        </form>
+      {% endfor %}</div>
+    </details>
+  </section>
+  {% endif %}
+  </details>
+
+
+  <details class="secondary-view history-view" id="history"><summary>{{ 'Drive history' if person=='coordinator' else 'My pickup history' }} <span>{{ history|length }} entries</span></summary>
+  <section class="section history-section" aria-labelledby="history-title"><div class="section-heading"><div><p class="eyebrow">Activity</p><h2 id="history-title">{{ 'Drive history' if person=='coordinator' else 'My pickup history' }}</h2></div></div>
+    {% if not history %}<p class="empty">No activity yet.</p>{% endif %}
+    <ol class="history">{% for h in history %}<li><time>{{ h.created_at|replace('T',' ')|replace('Z',' UTC') }}</time>
+      <strong>{{ people[h.actor] if h.actor in people else 'System' }}</strong> · {{ h.summary }}<small>Why: {{ h.reason }}</small></li>{% endfor %}</ol>
+  </section></details>
+  <footer>Drive access by verified account and invitation</footer>
+</main></body></html>

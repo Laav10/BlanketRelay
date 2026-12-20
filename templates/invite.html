@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join a drive · Blanket Relay</title><link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}"></head>
+<body><main class="shell account-shell"><header class="top"><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><div><h1>Blanket Relay</h1><p class="subtitle">Drive invitation</p></div></div></header>
+<section class="account-panel"><p class="context-label">Invitation</p><h2>Join {{ invite.drive_name }}</h2>
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+<p>This one-use {{ invite.role }} invitation is for <strong>{{ invite.email }}</strong>. It expires {{ invite.expires_at }} UTC.</p><p>Signed in as {{ user.email }}. Your verified email must match.</p>
+{% if not invite.used_at %}<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button type="submit">Accept invitation</button></form>{% else %}<p>This invitation has already been used.</p>{% endif %}
+<a href="{{ url_for('board') }}">Back</a></section></main></body></html>

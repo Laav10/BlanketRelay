@@ -1,0 +1,36 @@
+# Local configuration and secrets
+.env
+.env.*
+*.env
+!example.env
+.local/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Data and generated files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+artifacts/
+recordings/
+*.mp4
+*.webm
+*.mp3
+*.wav
+
+# Editor and operating system files
+.DS_Store
+.idea/
+.vscode/
+*.swp
